@@ -336,6 +336,18 @@ void WiimoteControllerProvider::reader_thread()
 						new_state.m_calib_acceleration.gravity.z |= *data & 0x3;
 						++data;
 
+						// like Dolphin: a calibration whose 1 g is not sensibly above zero is not used (motion and
+						// shake would read nonsense); the defaults stay
+						for (int i = 0; i < 3; ++i)
+						{
+							const int one_g = (int)new_state.m_calib_acceleration.gravity[i] - (int)new_state.m_calib_acceleration.zero[i];
+							if (one_g < 16 || one_g > 512)
+							{
+								cemuLog_log(LogType::Force, "Wiimote accelerometer calibration invalid - defaults kept");
+								new_state.m_calib_acceleration = Calibration{};
+								break;
+							}
+						}
 						new_state.m_calibrated = true;
 					}
 					else if (address == (kRegisterExtensionType & 0xFFFF))
@@ -419,30 +431,46 @@ void WiimoteControllerProvider::reader_thread()
 										return;
 									}
 
-									nunchuck.calibration.zero.x = (uint16)data[0] << 2;
-									nunchuck.calibration.zero.y = (uint16)data[1] << 2;
-									nunchuck.calibration.zero.z = (uint16)data[2] << 2;
-									// --XXYYZZ
-									nunchuck.calibration.zero.x |= (data[3] >> 4) & 0x3; // 5|4 -> 1|0
-									nunchuck.calibration.zero.y |= (data[3] >> 2) & 0x3; // 3|4 -> 1|0
-									nunchuck.calibration.zero.z |= data[3] & 0x3;
+									// like Dolphin: the calibration block carries a checksum (byte 14 = sum of bytes
+									// 0..13 + 0x55, byte 15 = byte 14 + 0x55), and each part is used only when it makes
+									// sense. Third-party nunchucks often report a block with a valid-looking accelerometer
+									// part but stick min / max of 0, which made every stick push read as full left.
+									uint8 sum = 0x55;
+									for (int i = 0; i < 14; ++i)
+										sum += data[i];
+									const bool checksum_ok = data[14] == sum && data[15] == (uint8)(sum + 0x55);
 
-									nunchuck.calibration.gravity.x = (uint16)data[4] << 2;;
-									nunchuck.calibration.gravity.y = (uint16)data[5] << 2;;
-									nunchuck.calibration.gravity.z = (uint16)data[6] << 2;;
-									// --XXYYZZ
-									nunchuck.calibration.gravity.x |= (data[7] >> 4) & 0x3; // 5|4 -> 1|0
-									nunchuck.calibration.gravity.y |= (data[7] >> 2) & 0x3; // 3|4 -> 1|0
-									nunchuck.calibration.gravity.z |= data[7] & 0x3;
+									Calibration acc{};
+									acc.zero.x = ((uint16)data[0] << 2) | ((data[3] >> 4) & 0x3);
+									acc.zero.y = ((uint16)data[1] << 2) | ((data[3] >> 2) & 0x3);
+									acc.zero.z = ((uint16)data[2] << 2) | (data[3] & 0x3);
+									acc.gravity.x = ((uint16)data[4] << 2) | ((data[7] >> 4) & 0x3);
+									acc.gravity.y = ((uint16)data[5] << 2) | ((data[7] >> 2) & 0x3);
+									acc.gravity.z = ((uint16)data[6] << 2) | (data[7] & 0x3);
+									bool acc_ok = true;
+									for (int i = 0; i < 3; ++i)
+									{
+										const int one_g = (int)acc.gravity[i] - (int)acc.zero[i];
+										if (one_g < 16 || one_g > 512)
+											acc_ok = false;
+									}
 
-									nunchuck.calibration.max.x = data[8];
-									nunchuck.calibration.max.y = data[11];
+									const uint8 max_x = data[8], min_x = data[9], center_x = data[10];
+									const uint8 max_y = data[11], min_y = data[12], center_y = data[13];
+									const bool stick_ok = center_x >= min_x + 16 && max_x >= center_x + 16 &&
+										center_y >= min_y + 16 && max_y >= center_y + 16;
 
-									nunchuck.calibration.min.x = data[9];
-									nunchuck.calibration.min.y = data[12];
-
-									nunchuck.calibration.center.x = data[10];
-									nunchuck.calibration.center.y = data[13];
+									if (acc_ok)
+										nunchuck.calibration.zero = acc.zero, nunchuck.calibration.gravity = acc.gravity;
+									if (stick_ok)
+									{
+										nunchuck.calibration.max = { max_x, max_y };
+										nunchuck.calibration.min = { min_x, min_y };
+										nunchuck.calibration.center = { center_x, center_y };
+									}
+									cemuLog_log(LogType::Force, "Nunchuck calibration: checksum {}, accelerometer {}, stick {}",
+										checksum_ok ? "ok" : "BAD", acc_ok ? "used" : "invalid - defaults kept",
+										stick_ok ? "used" : "invalid - defaults kept");
 								}
 							}, new_state.m_extension);
 					}
@@ -597,7 +625,10 @@ void WiimoteControllerProvider::reader_thread()
 										calibration.center.y - calib.min.y + 0.012f) - 1.0f;
 								else // [0, 1]
 									nunchuck.axis.y = (float)(nunchuck.raw_axis.y - nunchuck.calibration.center.y) / (
-										nunchuck.calibration.max.y - nunchuck.calibration.center.y);
+										nunchuck.calibration.max.y - nunchuck.calibration.center.y + 0.012f);
+								// a stick past its calibrated range (worn or third-party) stays a full push, never more
+								nunchuck.axis.x = std::clamp(nunchuck.axis.x, -1.0f, 1.0f);
+								nunchuck.axis.y = std::clamp(nunchuck.axis.y, -1.0f, 1.0f);
 
 								glm::vec3 acceleration = raw_acc;
 								nunchuck.prev_acceleration = nunchuck.acceleration;

@@ -69,7 +69,12 @@ jobs:
             echo "::error::Cemu's changes do not merge cleanly with ours. Merge cemu-project/Cemu main into arcademaster by hand."
             exit 1
           fi
-          # a merge that touches .github/workflows cannot be pushed with this run's token: the push fails and says so
+          # GitHub does not let this run's token push changes to .github/workflows: when Cemu changed its own build files,
+          # the merge is done from a PC whose GitHub login may change workflows (gh auth refresh -s workflow)
+          if [ -n "$(git diff --name-only HEAD~1 HEAD -- .github/workflows)" ]; then
+            echo "::error::Cemu changed its own build files (.github/workflows), which this run may not push. Merge cemu-project/Cemu main into arcademaster from a PC and push; that push builds and publishes."
+            exit 1
+          fi
           git push origin HEAD:arcademaster
           echo "merged=true" >> "$GITHUB_OUTPUT"
 

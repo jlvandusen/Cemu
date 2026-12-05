@@ -1,0 +1,167 @@
+name: ArcadeMaster build
+
+# ZStudio ArcadeMaster's own Cemu (branch arcademaster): Cemu plus our Wii Remote / Nunchuk fixes.
+# - Every change pushed to arcademaster is built for Windows x64 and published as a release.
+# - Every Monday, Cemu's own changes (cemu-project/Cemu main) are brought in first; if they do not merge cleanly the run
+#   fails and nothing is published, so the branch is fixed by hand.
+# - Started by hand (Actions > ArcadeMaster build > Run workflow): the same, with the choice of bringing changes in.
+# The cabinets' Tools > Emulator Updates checks this repo's newest release once a day (ZStudio-ArcadeMaster
+# catalog/emulators.json, entry cemu-am) and offers it; a new cabinet installs it.
+# Release tags are am-<yyyymmdd>-r<run>; the zip is cemu-arcademaster-<tag>-windows-x64.zip (Cemu.exe, resources,
+# gameProfiles). A commit that already has a release is not built again.
+
+on:
+  push:
+    branches: [arcademaster]
+    paths-ignore: ["*.md"]
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      sync:
+        description: "Bring in Cemu's own changes first"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: arcademaster-build
+  cancel-in-progress: false
+
+env:
+  VCPKG_ROOT: "${{ github.workspace }}/dependencies/vcpkg"
+  VCPKG_BINARY_SOURCES: "clear;nuget,GitHub,readwrite"
+  VCPKG_FORCE_DOWNLOADED_BINARIES: true
+
+jobs:
+  sync:
+    name: Bring in Cemu's changes
+    runs-on: ubuntu-22.04
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+      tag: ${{ steps.head.outputs.tag }}
+      build: ${{ steps.head.outputs.build }}
+      behind: ${{ steps.merge.outputs.merged }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: arcademaster
+          fetch-depth: 0
+
+      - name: Merge cemu-project/Cemu main
+        id: merge
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync)
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git remote add upstream https://github.com/cemu-project/Cemu.git
+          git fetch --no-tags upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already has every Cemu change."
+            exit 0
+          fi
+          echo "Cemu changes to bring in: $(git rev-list --count HEAD..upstream/main)"
+          if ! git merge --no-edit -m "Bring in Cemu's own changes" upstream/main; then
+            git merge --abort
+            echo "::error::Cemu's changes do not merge cleanly with ours. Merge cemu-project/Cemu main into arcademaster by hand."
+            exit 1
+          fi
+          # a merge that touches .github/workflows cannot be pushed with this run's token: the push fails and says so
+          git push origin HEAD:arcademaster
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      - name: What to build
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          short=${sha:0:8}
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=am-$(date -u +%Y%m%d)-r${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          if gh release list --repo "${{ github.repository }}" --limit 100 --json name --jq '.[].name' | grep -q "($short)"; then
+            echo "Commit $short already has a release - nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-windows:
+    name: Build and publish (Windows x64)
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          submodules: "recursive"
+
+      - name: Setup cmake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "3.29.0"
+
+      - name: Bootstrap vcpkg
+        run: ./dependencies/vcpkg/bootstrap-vcpkg.bat
+
+      - name: NuGet cache for vcpkg
+        shell: bash
+        run: |
+          `./dependencies/vcpkg/vcpkg.exe fetch nuget | tail -n 1` \
+          sources add \
+          -source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+          -storepasswordincleartext \
+          -name "GitHub" \
+          -username "${{ github.repository_owner }}" \
+          -password "${{ secrets.GITHUB_TOKEN }}"
+          `./dependencies/vcpkg/vcpkg.exe fetch nuget | tail -n 1` \
+          setapikey "${{ secrets.GITHUB_TOKEN }}" \
+          -source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+
+      - name: cmake
+        run: |
+          mkdir -p build
+          cd build
+          cmake .. -DCMAKE_BUILD_TYPE=release -DVCPKG_INSTALL_OPTIONS="--clean-after-build" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /PDBALTPATH:Cemu.pdb"
+
+      - name: Build
+        run: |
+          cd build
+          cmake --build . --config release
+
+      - name: Package
+        id: pack
+        shell: pwsh
+        run: |
+          $tag = '${{ needs.sync.outputs.tag }}'
+          $dir = 'out\Cemu'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item bin\Cemu_release.exe "$dir\Cemu.exe"
+          foreach ($d in 'resources', 'gameProfiles') { Copy-Item "bin\$d" "$dir\$d" -Recurse }
+          Copy-Item LICENSE.txt $dir
+          $zip = "cemu-arcademaster-$tag-windows-x64.zip"
+          Compress-Archive -Path $dir -DestinationPath $zip
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Get-Item $zip | Format-List Name, Length
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = '${{ needs.sync.outputs.sha }}'; $short = $sha.Substring(0, 8); $tag = '${{ needs.sync.outputs.tag }}'
+          $up = if ('${{ needs.sync.outputs.behind }}' -eq 'true') { "Cemu's own newest changes were brought in for this build." } else { '' }
+          $notes = @"
+          ZStudio ArcadeMaster's Cemu, built from branch arcademaster at $sha.
+
+          Cemu plus ArcadeMaster's Wii Remote and Nunchuk fixes. $up
+
+          Cabinets pick it up in Tools > Emulator Updates. To install by hand, unzip over emulators\cemu-am; your games
+          (mlc01), settings and controller profiles are not in the zip and stay as they are.
+          "@
+          gh release create $tag '${{ steps.pack.outputs.zip }}' --repo '${{ github.repository }}' --target $sha --title "ArcadeMaster Cemu $tag ($short)" --notes $notes --latest

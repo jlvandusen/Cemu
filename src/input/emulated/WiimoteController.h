@@ -76,6 +76,7 @@ public:
 
 private:
 	void follow_real_extension();
+	std::chrono::steady_clock::time_point m_extension_checked{};
 
 	WPADDeviceType m_device_type = kWAPDevCore;
 };

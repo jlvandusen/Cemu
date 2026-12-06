@@ -50,6 +50,7 @@ public:
 		WiiUMotionHandler motion_handler{};
 
 		bool m_calibrated = false;
+		bool m_motion_plus_probed = false;
 		Calibration m_calib_acceleration{};
 
 		struct IRCamera

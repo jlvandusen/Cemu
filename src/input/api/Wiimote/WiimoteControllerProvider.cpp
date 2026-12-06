@@ -85,6 +85,16 @@ void WiimoteControllerProvider::RefreshControllers()
 
 	for (auto& device : devices)
 	{
+		// ArcadeMaster: a remote already in use is not asked for its status again. Every status report stops the
+		// remote's data reports until the report mode is set again (and used to start a MotionPlus probe), so asking
+		// each in-use remote every second made the pointer and motion stall and then catch up (2P, 2026-12-06).
+		// Only a device not in the list yet is tested (an empty DolphinBar slot refuses the write).
+		bool inUse = false;
+		for (size_t i = 0; i < m_wiimotes.size() && !inUse; ++i)
+			inUse = m_wiimotes[i].device && *m_wiimotes[i].device == *device;
+		if (inUse)
+			continue;
+
 		const auto writeable = device->write_data({kStatusRequest, 0x00});
         if (!writeable)
             continue;
@@ -133,10 +143,14 @@ void WiimoteControllerProvider::set_rumble(size_t index, bool state)
 	if (index >= m_wiimotes.size())
 		return;
 	
-	m_wiimotes[index].rumble = state;
+	// ArcadeMaster: only on a change, and through the remote's own rumble report (0x10; the writer sets its rumble
+	// bit). A status request here stopped the remote's data reports on every rumble pulse, so the game's input
+	// stalled while the remote shook.
+	if (m_wiimotes[index].rumble.exchange(state) == state)
+		return;
 	lock.unlock();
 
-	send_packet(index, { kStatusRequest, 0x00 });
+	send_packet(index, { 0x10, 0x00 });
 }
 
 void WiimoteControllerProvider::request_status(size_t index)
@@ -272,8 +286,12 @@ void WiimoteControllerProvider::reader_thread()
 					if(!new_state.m_calibrated)
 						calibrate(index);
 
-					if(!new_state.m_motion_plus)
+					// ArcadeMaster: probe for a MotionPlus once per remote, not on every status report
+					if(!new_state.m_motion_plus && !new_state.m_motion_plus_probed)
+					{
+						new_state.m_motion_plus_probed = true;
 						detect_motion_plus(index);
+					}
 
 					if (HAS_FLAG(new_state.flags, kExtensionConnected))
 					{

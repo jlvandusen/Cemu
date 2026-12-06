@@ -17,6 +17,11 @@ void WiimoteController::set_device_type(WPADDeviceType device_type)
 void WiimoteController::update()
 {
 	base_type::update();
+	// update() runs every millisecond; an attachment plugged in or out only needs noticing a few times a second
+	const auto now = std::chrono::steady_clock::now();
+	if (now - m_extension_checked < std::chrono::milliseconds(250))
+		return;
+	m_extension_checked = now;
 	follow_real_extension();
 }
 

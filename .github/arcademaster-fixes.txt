@@ -1,0 +1,10 @@
+# ZStudio ArcadeMaster's fixes in this Cemu - every build checks that each one is still in the source.
+# The weekly run brings in Cemu's own changes; a clean merge can still rewrite or move our code. If a line below is
+# missing, nothing is pushed or published and the run names the fix, so it is put back by hand.
+# One fix per line: file | exact text that must be in it | what the fix does
+src/input/api/Wiimote/WiimoteControllerProvider.cpp | const bool checksum_ok = data[14] == sum | Nunchuk calibration checked like Dolphin, so third-party Nunchuks work
+src/input/emulated/WiimoteController.cpp | follow_real_extension(); | the game sees the attachment really plugged into the remote (Nunchuk in / out)
+src/input/api/Wiimote/WiimoteControllerProvider.cpp | inUse = m_wiimotes[i].device && *m_wiimotes[i].device == *device; | no status request every second to a remote in use (pointer and motion stalled)
+src/input/api/Wiimote/WiimoteControllerProvider.cpp | new_state.m_motion_plus_probed = true; | MotionPlus probed once per remote, not on every status report
+src/input/api/Wiimote/WiimoteControllerProvider.cpp | send_packet(index, { 0x10, 0x00 }); | rumble through the remote's own rumble report, without stalling the input
+src/input/api/Wiimote/NativeWiimoteController.cpp | return StretchPointer(state.ir_camera.position); | the pointer reaches the whole screen on a cabinet (AM_WIIMOTE_POINTER_GAIN)

@@ -4,6 +4,8 @@ name: ArcadeMaster build
 # - Every change pushed to arcademaster is built for Windows x64 and published as a release.
 # - Every Monday, Cemu's own changes (cemu-project/Cemu main) are brought in first; if they do not merge cleanly the run
 #   fails and nothing is published, so the branch is fixed by hand.
+# - Every run checks that each of our fixes is still in the source (.github/arcademaster-fixes.txt) before anything is
+#   pushed or built: a clean merge that rewrote one of them stops the run and names the fix. A new fix adds its line there.
 # - Started by hand (Actions > ArcadeMaster build > Run workflow): the same, with the choice of bringing changes in.
 # The cabinets' Tools > Emulator Updates checks this repo's newest release once a day (ZStudio-ArcadeMaster
 # catalog/emulators.json, entry cemu-am) and offers it; a new cabinet installs it.
@@ -75,8 +77,28 @@ jobs:
             echo "::error::Cemu changed its own build files (.github/workflows), which this run may not push. Merge cemu-project/Cemu main into arcademaster from a PC and push; that push builds and publishes."
             exit 1
           fi
-          git push origin HEAD:arcademaster
           echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      # every run, before anything is pushed or built: each of our fixes is still in the source
+      # (.github/arcademaster-fixes.txt - James 2026-12-06: "need to apply this always to our builds")
+      - name: Our fixes are all still in
+        run: |
+          missing=0
+          while IFS='|' read -r file text what; do
+            file=$(echo "$file" | sed 's/^ *//; s/ *$//'); text=$(echo "$text" | sed 's/^ *//; s/ *$//'); what=$(echo "$what" | sed 's/^ *//')
+            case "$file" in ''|'#'*) continue ;; esac
+            if [ -f "$file" ] && grep -qF -- "$text" "$file"; then
+              echo "ok      $what"
+            else
+              echo "::error file=$file::Our fix is gone: $what (no '$text' in $file). Put it back on arcademaster by hand."
+              missing=1
+            fi
+          done < .github/arcademaster-fixes.txt
+          exit $missing
+
+      - name: Push the merged branch
+        if: steps.merge.outputs.merged == 'true'
+        run: git push origin HEAD:arcademaster
 
       - name: What to build
         id: head

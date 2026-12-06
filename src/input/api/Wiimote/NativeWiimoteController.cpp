@@ -87,16 +87,41 @@ bool NativeWiimoteController::has_position()
 	                   [](const IRDot& v) { return v.visible; });
 }
 
+// ArcadeMaster: the pointer is stretched around the centre of the camera's view. The camera sees about 33 degrees; at a
+// cabinet's distance from a big screen the edges of the screen lie well inside that, so unscaled the pointer only
+// reached a box in the middle (2P stand-up, 2026-12-06, "a target area on the screen of roughly 4x3 in the center").
+// 1.6 is what AmPanel uses for the remote in the menus; AM_WIIMOTE_POINTER_GAIN (1.0 = Cemu's own) tunes a cabinet.
+static float PointerGain()
+{
+	static const float gain = []()
+	{
+		if (const char* v = std::getenv("AM_WIIMOTE_POINTER_GAIN"))
+		{
+			const float g = (float)std::atof(v);
+			if (g >= 0.5f && g <= 4.0f)
+				return g;
+		}
+		return 1.6f;
+	}();
+	return gain;
+}
+
+static glm::vec2 StretchPointer(glm::vec2 p)
+{
+	const float g = PointerGain();
+	return glm::clamp(glm::vec2(0.5f) + (p - glm::vec2(0.5f)) * g, glm::vec2(0.0f), glm::vec2(1.0f));
+}
+
 glm::vec2 NativeWiimoteController::get_position()
 {
 	const auto state = m_provider->get_state(m_index);
-	return state.ir_camera.position;
+	return StretchPointer(state.ir_camera.position);
 }
 
 glm::vec2 NativeWiimoteController::get_prev_position()
 {
 	const auto state = m_provider->get_state(m_index);
-	return state.ir_camera.m_prev_position;
+	return StretchPointer(state.ir_camera.m_prev_position);
 }
 PositionVisibility NativeWiimoteController::GetPositionVisibility()
 {

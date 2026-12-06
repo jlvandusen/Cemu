@@ -141,5 +141,9 @@ private:
 
 	std::chrono::steady_clock::time_point m_last_hold_change{}, m_last_pulse{};
 
+	// ArcadeMaster: the last pointer position read from the mouse / light gun (AM_WIIMOTE_MOUSE), for the pointer's motion
+	glm::vec2 m_am_last_mouse_position{};
+	bool m_am_mouse_pointer_seen = false;
+
 	
 };

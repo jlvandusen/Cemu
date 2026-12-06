@@ -14,6 +14,56 @@ void WiimoteController::set_device_type(WPADDeviceType device_type)
 	m_data_format = get_default_data_format();
 }
 
+void WiimoteController::update()
+{
+	base_type::update();
+	follow_real_extension();
+}
+
+// ArcadeMaster: when one of this player's controllers is a real Wii Remote that is connected, the game sees the
+// attachment that is really plugged into it (none / Nunchuk / Classic Controller, with or without MotionPlus), not
+// the one ticked in the input settings. Plugging a Nunchuk in or out while playing is reported to the game the same
+// way Cemu reports any extension change (WPADextensionCallback).
+void WiimoteController::follow_real_extension()
+{
+	std::shared_ptr<NativeWiimoteController> real;
+	{
+		std::shared_lock lock(m_mutex);
+		for (const auto& controller : m_controllers)
+		{
+			if (controller->api() == InputAPI::Wiimote && controller->is_connected())
+			{
+				real = std::static_pointer_cast<NativeWiimoteController>(controller);
+				break;
+			}
+		}
+	}
+	if (!real)
+		return;
+
+	const bool mpls = real->is_mpls_attached();
+	WPADDeviceType type;
+	switch (real->get_extension())
+	{
+	case NativeWiimoteController::Nunchuck:
+		type = mpls ? kWAPDevMPLSFreeStyle : kWAPDevFreestyle;
+		break;
+	case NativeWiimoteController::Classic:
+		type = mpls ? kWAPDevMPLSClassic : kWAPDevClassic;
+		break;
+	default:
+		type = mpls ? kWAPDevMPLS : kWAPDevCore;
+		break;
+	}
+	if (type == m_device_type)
+		return;
+
+	cemuLog_log(LogType::Force, "Wii Remote of player {}: attachment is now {} (was {}), following the real remote",
+		m_player_index + 1, (int)type, (int)m_device_type);
+	set_device_type(type);
+	m_extension_status = ConnectCallbackStatus::ReportConnect;
+}
+
 bool WiimoteController::is_mpls_attached()
 {
 	return m_device_type == kWAPDevMPLS || m_device_type == kWAPDevMPLSClassic || m_device_type == kWAPDevMPLSFreeStyle;

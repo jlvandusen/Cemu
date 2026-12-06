@@ -44,6 +44,8 @@ public:
 	WPADDeviceType get_device_type() const override { return m_device_type; }
 	void set_device_type(WPADDeviceType device_type);
 
+	void update() override;
+
 	bool is_mpls_attached() override;
 
 	uint32 get_emulated_button_flag(uint32 id) const override;
@@ -73,5 +75,7 @@ public:
 	bool is_home_down() const override { return is_mapping_down(kButtonId_Home); }
 
 private:
+	void follow_real_extension();
+
 	WPADDeviceType m_device_type = kWAPDevCore;
 };

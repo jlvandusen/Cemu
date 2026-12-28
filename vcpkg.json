@@ -13,7 +13,14 @@
     "rapidjson",
     {
       "name": "sdl3",
-      "default-features": false
+      "default-features": false,
+      "features": [
+        "libusb",
+        {
+          "name": "udev",
+          "platform": "linux"
+        }
+      ]
     },
     "boost-tokenizer",
     "boost-container",

@@ -8,3 +8,4 @@ src/input/api/Wiimote/WiimoteControllerProvider.cpp | inUse = m_wiimotes[i].devi
 src/input/api/Wiimote/WiimoteControllerProvider.cpp | new_state.m_motion_plus_probed = true; | MotionPlus probed once per remote, not on every status report
 src/input/api/Wiimote/WiimoteControllerProvider.cpp | send_packet(index, { 0x10, 0x00 }); | rumble through the remote's own rumble report, without stalling the input
 src/input/api/Wiimote/NativeWiimoteController.cpp | return StretchPointer(state.ir_camera.position); | the pointer reaches the whole screen on a cabinet (AM_WIIMOTE_POINTER_GAIN)
+src/input/emulated/WPADController.cpp | const bool am_mouse = type() == Wiimote && AM_MousePointerEnabled() && !has_position(); | a light gun / the mouse aims an emulated Wii Remote and its trigger is B (AM_WIIMOTE_MOUSE=1)

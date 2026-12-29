@@ -4,6 +4,25 @@
 #include "input/emulated/ClassicController.h"
 #include "input/emulated/ProController.h"
 #include "input/emulated/WiimoteController.h"
+#include "input/InputManager.h"
+#include "WindowSystem.h"
+
+// ArcadeMaster: a light gun (or the mouse / a trackball) as the Wii Remote's pointer.
+// A light gun on a cabinet is a mouse that jumps to where it points. Cemu's emulated Wii Remote only has a pointer when
+// a real Wii Remote or a DSU source gives one, so a gun could not aim in a Wii U game (Dolphin aims Wii games with the
+// mouse already). With AM_WIIMOTE_MOUSE=1 in the environment (ArcadeMaster's am-wiiu.bat sets it while a gun is
+// plugged in and no real Wii Remote is on), an emulated Wii Remote with no pointer of its own takes it from the mouse
+// in Cemu's main window: the trigger (left button) is B, the gun's side button (right button) is A. A real Wii Remote
+// or DSU pointer always wins.
+static bool AM_MousePointerEnabled()
+{
+	static const bool enabled = []
+	{
+		const char* v = std::getenv("AM_WIIMOTE_MOUSE");
+		return v && *v && *v != '0';
+	}();
+	return enabled;
+}
 
 WPADController::WPADController(size_t player_index, WPADDataFormat data_format)
 	: EmulatedController(player_index), m_data_format(data_format)
@@ -210,6 +229,26 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 		}
 	}
 
+	// ArcadeMaster: the mouse / light gun as this Wii Remote's pointer and trigger (see AM_MousePointerEnabled)
+	const bool am_mouse = type() == Wiimote && AM_MousePointerEnabled() && !has_position();
+	glm::vec2 am_mouse_position{};
+	if (am_mouse)
+	{
+		int w = 0, h = 0;
+		WindowSystem::GetWindowPhysSize(w, h);
+		auto& input_manager = InputManager::instance();
+		std::shared_lock lock(input_manager.m_main_mouse.m_mutex);
+		if (w > 0 && h > 0)
+		{
+			am_mouse_position.x = std::clamp((float)input_manager.m_main_mouse.position.x / (float)w, 0.0f, 1.0f);
+			am_mouse_position.y = std::clamp((float)input_manager.m_main_mouse.position.y / (float)h, 0.0f, 1.0f);
+		}
+		if (input_manager.m_main_mouse.left_down)
+			*hold |= get_emulated_button_flag(m_data_format, WiimoteController::kButtonId_B);
+		if (input_manager.m_main_mouse.right_down)
+			*hold |= get_emulated_button_flag(m_data_format, WiimoteController::kButtonId_A);
+	}
+
 	m_homebutton_down |= is_home_down();
 	
 	// button repeat
@@ -327,6 +366,20 @@ void WPADController::KPADRead(KPADStatus_t& status, const BtnRepeat& repeat)
 		status.vec.x = delta.x;
 		status.vec.y = delta.y;
 		status.speed = glm::length(delta);
+	}
+	else if (am_mouse)
+	{
+		// the whole screen is in view of a gun, so the pointer is always valid; motion is from the last read
+		status.dpd_valid_fg = 2;
+		const auto pos = (am_mouse_position * 2.0f) - 1.0f;
+		status.pos.x = pos.x;
+		status.pos.y = pos.y;
+		const auto delta = m_am_mouse_pointer_seen ? am_mouse_position - m_am_last_mouse_position : glm::vec2{};
+		status.vec.x = delta.x;
+		status.vec.y = delta.y;
+		status.speed = glm::length(delta);
+		m_am_last_mouse_position = am_mouse_position;
+		m_am_mouse_pointer_seen = true;
 	}
 	else
 		status.dpd_valid_fg = 0;
